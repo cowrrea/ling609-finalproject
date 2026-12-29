@@ -6,9 +6,7 @@
 /_manuscript
 
 *.csv
-*.bib
 
-/unified-style-sheet-for-linguistics.csl
 /trackchanges.sty
 .Rproj.user
 .Rproj
