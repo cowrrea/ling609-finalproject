@@ -2,10 +2,16 @@
 */.ipynb_checkpoints/*
 
 /models/
+/images/
+/index_cache/
+/index_files/
 /.quarto/
 /_manuscript
 
 *.csv
+*.csl
+*.bib
+/presentationversion.qmd
 
 /trackchanges.sty
 .Rproj.user
