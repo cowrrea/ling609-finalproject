@@ -1,13 +1,21 @@
 .ipynb_checkpoints
 */.ipynb_checkpoints/*
 
+/images/
+/models/
 /.quarto/
 /_manuscript
 
-/agujournal2019.cls
+*.csv
+*.bib
+
+/unified-style-sheet-for-linguistics.csl
 /trackchanges.sty
 .Rproj.user
+.Rproj
 .Rhistory
 .Rdata
 .httr-oauth
 .DS_Store
+
+**/*.quarto_ipynb

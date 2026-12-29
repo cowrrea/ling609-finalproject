@@ -1,111 +1,1366 @@
 ---
-title: La Palma Earthquakes
-author:
-  - name: Steve Purves
-    orcid: 0000-0002-0760-5497
-    corresponding: true
-    email: steve@curvenote.com
-    roles:
-      - Investigation
-      - Project administration
-      - Software
-      - Visualization
-    affiliations:
-      - Curvenote
-  - name: Rowan Cockett
-    orcid: 0000-0002-7859-8394
-    corresponding: false
-    roles: []
-    affiliations:
-      - Curvenote
-keywords:
-  - La Palma
-  - Earthquakes
-abstract: |
-  In September 2021, a significant jump in seismic activity on the island of La Palma (Canary Islands, Spain) signaled the start of a volcanic crisis that still continues at the time of writing. Earthquake data is continually collected and published by the Instituto Geográphico Nacional (IGN). ...
-plain-language-summary: |
-  Earthquake data for the island of La Palma from the September 2021 eruption is found ...
-key-points:
-  - A web scraping script was developed to pull data from the Instituto Geogràphico Nacional into a machine-readable form for analysis
-  - Earthquake events on La Palma are consistent with the presence of both mantle and crustal reservoirs.
-date: last-modified
-bibliography: references.bib
-citation:
-  container-title: Earth and Space Science
-number-sections: true
+title: "Animacy asymmetries in the processing of differential object marking in Spanish"
+subtitle: "LING 609: Experimental Methods in Cognitive Science (Fall 2026)"
+author: 
+  name: "Gabriel Correa"
+  email: "gbcorrea@umass.edu"
+  affiliation: "University of Massachusetts Amherst"
+date: 2026-12-15
+bibliography: "references.bib"
+csl: "unified-style-sheet-for-linguistics.csl"
+cap-location: margin
+title-block-banner: true
+linestretch: 2
+format: 
+  html:
+    theme: default
+    toc: true
+    toc-location: left
+execute:
+  eval: true
+  echo: false
+  output: false
+editor_options: 
+  chunk_output_type: console
 ---
 
-## Introduction
-
-```{r}
-eruptions <- c(1492, 1585, 1646, 1677, 1712, 1949, 1971, 2021)
-n_eruptions <- length(eruptions)
+```{css justify texr}
+p {
+  text-align: justify;
+}
 ```
 
-```{r}
-#| label: fig-timeline
-#| fig-cap: Timeline of recent earthquakes on La Palma
-#| fig-alt: An event plot of the years of the last 8 eruptions on La Palma.
-#| fig-height: 1.5
-#| fig-width: 6
-par(mar = c(3, 1, 1, 1) + 0.1)
-plot(eruptions, rep(0, n_eruptions), 
-  pch = "|", axes = FALSE)
-axis(1)
-box()
+
+```{r clean up environment and import libraries}
+rm(list = ls())
+
+# load packages
+library(knitr)
+library(kableExtra)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(patchwork)
+library(rstan)
+library(brms)
+library(bridgesampling)
+library(bayesplot)
+library(tibble)
+library(glossr)
+library(equatiomatic)
+
+rstan_options(auto_write = TRUE)            # save compiled stan program to disk
+options(mc.cores = parallel::detectCores()) # using parallel cores for brms
 ```
 
-```{r}
-#| output: false
-avg_years_between_eruptions <- mean(diff(eruptions[-n_eruptions]))
-avg_years_between_eruptions
+```{r load and filter dataset}
+# set column label names
+column.labels <- c('subjTime', 'subj', 'Controller', 
+                   'runOder', 'Sequence.Order', 'label', 
+                   'LatinSquare', 'ControllerType', 'ControllerName', 
+                   'region', 'Value', 'EventTime', 
+                   'group', 'item', 'anim', 
+                   'dom', 'gram', 'RT')
+
+# load .csv data from experiment
+# setwd(dirname(rstudioapi::getActiveDocumentContext()$path)) # get current dir path
+dataRaw <- read.csv(here::here('results_DOM_F26.csv'),
+                    header = F, 
+                    comment.char = "#",
+                    col.names = column.labels)
+
+# === (1) dataRT ===
+# RT data from self-paced reading task
+dataRT <- dataRaw |>
+  filter(ControllerName == 'DashedSentence') |>   
+  filter(grepl("^EXP", label)) |>                   # include only experimental items
+  select(c("subj", "label", "region", "Value", 
+           "item", "anim", "dom", "gram", "RT")) |>
+  mutate(RT = as.integer(RT)) |>                    # code RT as integer
+  mutate(region = as.factor(region))                # code region as factor
+
+# === (2) dataQuestion ===
+# comprehension question answers
+dataQuestion <- dataRaw |>
+  filter(ControllerName == 'dashedquestion') |>
+  filter(grepl("^EXP", label)) |>                   # include only experimental items
+  select(c("subj", "label", "RT")) |>           
+  mutate(RT = as.integer(RT)) |>                    # code RT as integer
+  mutate(label = as.factor(label))                  # code region as factor
+
+# === (3) dataSubj ===
+# subject demographic data
+# cols: variety, country, age
+dataSubj <- dataRaw |>
+  filter(ControllerName == "demographics-form") |>
+  select(c("subj", "region", "Value")) |>
+  pivot_wider(names_from = region, values_from = Value)
+
+colnames(dataSubj) <- c("subj", "variety", "country", "age")
+dataSubj$age <- as.numeric(dataSubj$age)
+
+# subject accuracy to comprehension questions (correct: 1 incorrect: 0)
+subj.acc <- dataQuestion |>
+  group_by(subj) |>
+  summarize(acc = sum(RT) / n_distinct(label))
+
+# merge subject demographic + accuracy data
+dataSubj <- right_join(dataSubj, subj.acc)
+
+# === CONTRAST CODING ===
+# code conditions as chars
+conditions <- c("ANIM-DOM",
+                "ANIM-NODOM",
+                "INAN-DOM",
+                "INAN-NODOM")
+
+dataRT$dom <- ifelse(dataRT$dom == "1", "DOM", "NODOM")
+dataRT$anim <- ifelse(dataRT$anim == "1", "ANIM", "INAN")
+dataRT$gram <- ifelse(dataRT$gram == "1", "GRAM", "UNGRAM")
+
+# create cond column
+dataRT$cond <- paste(dataRT$anim, dataRT$dom, sep = "-")
+
+# create columns for crossed and nested models
+# simple difference coding
+dataRT.conditions <- data.frame(
+  cond = conditions,
+  Intercept = c(1, 1, 1, 1),
+  gram.n = c(-0.5, 0.5, 0.5, -0.5),  # GRAM = -0.5     UNGRAM = 0.5
+  anim.n = c(0.5, 0.5, -0.5, -0.5),  # ANIM = 0.5      INAN = -0.5
+  gram.anim.n = c(0.5, -0.5, 0, 0),  # ANIM-DOM = 0.5  ANIM-NODOM = -0.5  INAN-DOM = 0    INAN-NODOM = 0
+  gram.inan.n = c(0, 0, -0.5, 0.5)   # ANIM-DOM = 0    ANIM-NODOM = 0     INAN-DOM = -0.5  INAN-NODOM = 0.5
+)
+
+# merge dataRT and dataRT.conditions
+dataRT <- dataRT |>
+  right_join(dataRT.conditions)
+
+# code everything as factors
+dataRT$dom <- as.factor(dataRT$dom)
+dataRT$anim <- as.factor(dataRT$anim)
+dataRT$gram <- as.factor(dataRT$gram)
+dataRT$cond <- as.factor(dataRT$cond)
+dataRT$subj <- as.factor(dataRT$subj)
+dataRT$item <- as.factor(dataRT$item)
 ```
 
-Based on data up to and including 1971, eruptions on La Palma happen every `{r} round(avg_years_between_eruptions, 1)` years on average.
+```{r analyze subject and RT data}
+# === SUBJ DATA ===
+# (1) subject age data
+subj.age.summary <- as.data.frame(t(data.frame(unclass(summary(dataSubj$age)))))
+rownames(subj.age.summary) <- NULL
 
-Studies of the magma systems feeding the volcano, such as @marrero2019, have proposed that there are two main magma reservoirs feeding the Cumbre Vieja volcano; one in the mantle (30-40km depth) which charges and in turn feeds a shallower crustal reservoir (10-20km depth).
+### Mean subj age: 31.5
+### Min: 20 Max: 70
 
-Eight eruptions have been recorded since the late 1400s (@fig-timeline).
+# (2) subject accuracy data
+subj.acc.summary <- as.data.frame(t(data.frame(unclass(summary(dataSubj$acc)))))
+rownames(subj.acc.summary) <- NULL
 
-Data and methods are discussed in @sec-data-methods.
+### Mean subj acc: 0.945
+### Min: 0.8 Max: 1
+### No subjects will be excluded since acc > 75%
 
-Let $x$ denote the number of eruptions in a year. Then, $x$ can be modeled by a Poisson distribution
+# === RT DATA ===
+# exclude RTs under 100ms and over 3000ms
+dataFiltered <- subset(dataRT, RT >= 100 & RT <= 3000)
+
+### run code below to exclude speakers living the US
+### 6 speakers below reported living in the US
+###
+# subj.excls <- c("4de12698a92e36df7f65ee092ecab735",
+#                 "2740b9d753505a475f34ef9a0dfb124c",
+#                 "b1a9095751aec067672cc2730bd77d25",
+#                 "d649f7cce1690594807e8fd18a429b26",
+#                 "5cf95c1c8b2517ecfc4b38d8b24b8acb",
+#                 "811521dc1f10234d70b807fc6b84e2bb")
+# 
+# dataFiltered <- subset(dataRT, !(subj %in% subj.excls))
+###
+###
+
+# calculate how many observations were excluded
+n_excl <- as.numeric(count(dataRT) - count(dataFiltered))                          
+n_excl.pc <- as.numeric((count(dataRT) - count(dataFiltered))/count(dataRT)*100)   
+
+### 11 observations were excluded
+### this is equivalent to 0.17% of the total number of observations
+
+critical.data <- filter(dataFiltered, region == "5")      # get critical data (region 5)
+spillover.data <- filter(dataFiltered, region == "6")     # get spillover data (region 6)
+
+### check balance across Latin Square lists
+list.ids <- dataFiltered %>%
+            filter(item == 1) %>%
+            distinct(subj,cond) %>%
+            transform(group = as.factor(as.numeric(as.factor(cond)))) %>%
+            select(subj,group)
+
+xtabs(~group, list.ids)
+
+### lists are balanced: 10 subjs each
+```
+
+```{r calculate (log) mean RT by region}
+# compute statistics for critical region
+critical.data.summary <- dataFiltered |>
+  filter(region == "5") |>
+  group_by(subj, cond) |>
+  summarize(subj.RT = mean(RT),
+            .groups = "drop_last") |>
+  group_by(cond) |>
+  group_by(cond) |>
+  summarize(mean.RT = mean(subj.RT),
+            n = n(),
+            SE = sd(subj.RT)/sqrt(n),
+            .groups = "drop_last")
+
+# compute statistics for spillover region
+spillover.data.summary <- dataFiltered |>
+  filter(region == "6") |>
+  group_by(subj, cond) |>
+  summarize(subj.RT = mean(RT),
+            .groups = "drop_last") |>
+  group_by(cond) |>
+  group_by(cond) |>
+  summarize(mean.RT = mean(subj.RT),
+            n = n(),
+            SE = sd(subj.RT)/sqrt(n),
+            .groups = "drop_last")
+
+# compute Cousineau-corrected SEs
+dataFiltered$RT.log <- log(dataFiltered$RT)
+
+grand.means <- dataFiltered |> 
+  group_by(region) |> 
+  summarize(
+    grand.mean.RT.log = mean(RT.log, na.rm = T),
+    .groups = "drop_last")
+
+subj.region.means <- dataFiltered |>  
+  group_by(subj, region) |> 
+  summarize(
+    subj.region.RT.log = mean(RT.log, na.rm = T),
+    .groups = "drop_last")
+
+data.summary.log <- dataFiltered |>  
+  right_join(grand.means) |> 
+  right_join(subj.region.means) |> 
+  mutate(
+    RT.log = RT.log - subj.region.RT.log + grand.mean.RT.log) |> 
+  group_by(subj, gram, dom, anim, cond, region) |> 
+  summarize(
+    subj.RT.log = mean(RT.log, na.rm = T),
+    .groups = "drop_last") |> 
+  group_by(gram, dom, anim, cond, region) |> 
+  summarize(
+    mean.RT.log = mean(subj.RT.log, na.rm = T),
+    SE = sd(subj.RT.log, na.rm = T) / sqrt(n()),
+    n = n(),
+    .groups = "drop_last")
+
+### run code below to plot mean RT by item
+# dataItem <- dataFiltered |>
+#   group_by(region, item) |>
+#   summarize(
+#     mean.RT = mean(RT)
+#   )
+# 
+# ggplot(dataItem, aes(x = region,y = mean.RT, 
+#                                      group = item)) + 
+#   
+#   geom_line() + 
+#   geom_point()
+
+# plot normalized log mean RT by region per condition
+p.meanRT <- ggplot(data.summary.log, aes(x = region,y = mean.RT.log, 
+                                     group = cond, 
+                                     shape = cond,
+                                     linetype = cond,
+                                     color = gram)) + 
+  
+  geom_errorbar(aes(ymin = mean.RT.log-SE, ymax = mean.RT.log + SE), 
+                linewidth = 0.5,
+                linetype = "solid",
+                width = 0) + 
+  
+  geom_line() + 
+  geom_point(fill = "white", size = 3) +  
+  
+  annotate("text", x = 5, y = 5.85, 
+           fontface = "italic", 
+           label = "Critical") +
+  
+  annotate("text", x = 6, y = 5.85, 
+           fontface = "italic", 
+           label = "Spillover") +
+  
+  annotate("segment", x = 4.5, xend = 4.5, y = -Inf, yend = Inf,
+           colour = "gray", linetype = "dashed") +
+  
+  annotate("segment", x = 5.5, xend = 5.5, y = -Inf, yend = Inf,
+           colour = "gray", linetype = "dashed") +
+  
+  annotate("segment", x = 6.5, xend = 6.5, y = -Inf, yend = Inf,
+           colour = "gray", linetype = "dashed") +
+  
+  scale_linetype_manual("", 
+                        values = c("solid", "dotted", "solid", "dotted"),
+                        labels = c("Animate, DOM", "Animate, NO DOM", "Inanimate, DOM", "Inanimate, NO DOM")) +
+  scale_shape_manual("", 
+                     values = c("square", "square filled", "circle", "circle filled"),
+                     labels = c("Animate, DOM", "Animate, NO DOM", "Inanimate, DOM", "Inanimate, NO DOM")) +
+  
+  scale_color_manual("",
+                     values = c("darkblue", "darkred"),
+                     labels = c("Grammatical", "Ungrammatical")) +
+  
+  scale_x_discrete(breaks=c(1:8),
+                   labels=c("1\nLa", "2\nmujer", "3\nvio", "4\nal/\nel", 
+                            "5\nmesero/\nmenú", "6\nen", "7\nel", "8\ncafé")) +
+  
+  scale_y_continuous(limits = c(5.8, 6.4),
+                   breaks = c(5.8, 5.9, 6.0, 6.1, 6.2, 6.3, 6.4)) +
+  
+  labs(title = "Word-by-word reading times",
+       x = "Region",
+       y = "mean log RT") +
+  
+  theme_light() +
+  
+  theme(plot.title = element_text(size = 14, face = "bold"),
+        axis.title = element_text(size=12),
+        axis.text = element_text(size = 10),
+        legend.position = "bottom")
+
+### plot mean log RT
+p.meanRT
+```
+
+```{r define models (crossed and nested)}
+# === PRIORS ===
+
+### wide priors (very uninformative)
+### centered at 0; place no strong a priori constraints on the model's predictions
+uninfpriors_crossed = c(
+  prior(normal(0, 10), class = Intercept),
+  prior(normal(0, 1), class = b, coef="gram.n"),
+  prior(normal(0, 1), class = b, coef="anim.n"),
+  prior(normal(0, 1), class = b, coef="gram.n:anim.n"),
+  prior(normal(0, 1), class = sigma),
+  prior(normal(0, 1), class = sd),
+  prior(lkj(2), class = cor))
+
+uninfpriors_nested = c(
+  prior(normal(0, 10), class = Intercept),
+  prior(normal(0, 1), class = b, coef="anim.n"),
+  prior(normal(0, 1), class = b, coef="gram.anim.n"),
+  prior(normal(0, 1), class = b, coef="gram.inan.n"),
+  prior(normal(0, 1), class = sigma),
+  prior(normal(0, 1), class = sd),
+  prior(lkj(2), class = cor))
+
+### narrow priors (regularizing)
+### intercept centered at 6: expected average RT
+### fixed effects centered at 0; down-weights extreme values
+narrowpriors_crossed = c(
+  prior(normal(6, 1.5), class = Intercept),
+  prior(normal(0, 0.1), class = b, coef="gram.n"),
+  prior(normal(0, 0.1), class = b, coef="anim.n"),
+  prior(normal(0, 0.1), class = b, coef="gram.n:anim.n"),
+  prior(normal(0, 1), class = sigma),
+  prior(normal(0, 0.5), class = sd),
+  prior(lkj(2), class = cor))
+
+narrowpriors_nested = c(
+  prior(normal(6, 1.5), class = Intercept),
+  prior(normal(0, 0.1), class = b, coef="anim.n"),
+  prior(normal(0, 0.1), class = b, coef="gram.anim.n"),
+  prior(normal(0, 0.1), class = b, coef="gram.inan.n"),
+  prior(normal(0, 1), class = sigma),
+  prior(normal(0, 0.5), class = sd),
+  prior(lkj(2), class = cor))
+
+### informative priors
+### intercept centered at 6: expected average RT
+### fixxed effects centered at 0; down-weights extreme values
+### Int: centered at -0.1; expects negative interaction
+infpriors_crossed = c(
+  prior(normal(6, 1.5), class = Intercept),
+  prior(normal(0, 0.1), class = b, coef="gram.n"),
+  prior(normal(0, 0.1), class = b, coef="anim.n"),
+  prior(normal(-0.1, 0.1), class = b, coef="gram.n:anim.n"),
+  prior(normal(0, 1), class = sigma),
+  prior(normal(0, 0.5), class = sd),
+  prior(lkj(2), class = cor))
+
+# === Crossed model (CRITICAL) ===
+# Uninformative priors; link = lognormal (critical)
+critical.crossed_uninf <- brm(RT ~ 1 + gram.n*anim.n 
+                                + (1 + gram.n*anim.n | subj) 
+                                + (1 + gram.n*anim.n | item),
+                                data = critical.data,
+                                family = lognormal(),
+                                prior = uninfpriors_crossed,
+                                sample_prior = "yes",
+                                save_pars = save_pars(all = TRUE),
+                                iter = 10000, 
+                                warmup = 2000, 
+                                control = list(adapt_delta = 0.95), 
+                                seed = 1667,
+                                file = "models/critical_crossed_uninfpriors",
+                                file_refit = "on_change")
+
+# Narrow priors; link = lognormal (critical)
+critical.crossed_narrow <- brm(RT ~ 1 + gram.n*anim.n 
+                                + (1 + gram.n*anim.n | subj) 
+                                + (1 + gram.n*anim.n | item),
+                                data = critical.data,
+                                family = lognormal(),
+                                prior = narrowpriors_crossed,
+                                sample_prior = "yes",
+                                save_pars = save_pars(all = TRUE),
+                                iter = 10000, 
+                                warmup = 2000, 
+                                control = list(adapt_delta = 0.95), 
+                                seed = 1667,
+                                file = "models/critical_crossed_narrowpriors",
+                                file_refit = "on_change")
+
+# === Crossed model (SPILLOVER) ===
+# Uninformative priors; link = lognormal (spillover)
+spillover.crossed_uninf <- brm(RT ~ 1 + gram.n*anim.n 
+                                + (1 + gram.n*anim.n | subj) 
+                                + (1 + gram.n*anim.n | item),
+                                data = spillover.data,
+                                family = lognormal(),
+                                prior = uninfpriors_crossed,
+                                sample_prior = "yes",
+                                save_pars = save_pars(all = TRUE),
+                                iter = 10000, 
+                                warmup = 2000, 
+                                control = list(adapt_delta = 0.95), 
+                                seed = 1667,
+                                file = "models/spillover_crossed_uninfpriors",
+                                file_refit = "on_change")
+
+# Narrow priors; link = lognormal (spillover)
+spillover.crossed_narrow <- brm(RT ~ 1 + gram.n*anim.n 
+                                + (1 + gram.n*anim.n | subj) 
+                                + (1 + gram.n*anim.n | item),
+                                data = spillover.data,
+                                family = lognormal(),
+                                prior = narrowpriors_crossed,
+                                sample_prior = "yes",
+                                save_pars = save_pars(all = TRUE),
+                                iter = 10000, 
+                                warmup = 2000, 
+                                control = list(adapt_delta = 0.95), 
+                                seed = 1667,
+                                file = "models/spillover_crossed_narrowpriors",
+                                file_refit = "on_change")
+
+# Informative priors; link = lognormal (spillover)
+spillover.crossed_inf <- brm(RT ~ 1 + gram.n*anim.n 
+                                + (1 + gram.n*anim.n | subj) 
+                                + (1 + gram.n*anim.n | item),
+                                data = spillover.data,
+                                family = lognormal(),
+                                prior = infpriors_crossed,
+                                sample_prior = "yes",
+                                save_pars = save_pars(all = TRUE),
+                                iter = 10000, 
+                                warmup = 2000, 
+                                control = list(adapt_delta = 0.95), 
+                                seed = 1667,
+                                file = "models/spillover_crossed_infpriors",
+                                file_refit = "on_change")
+
+# Uninformative priors; link = shifted_lognormal
+# spillover.crossed_shifted_uninf <- brm(RT ~ 1 + gram.n*anim.n 
+#                                 + (1 + gram.n*anim.n | subj) 
+#                                 + (1 + gram.n*anim.n | item),
+#                                 data = spillover.data,
+#                                 family = shifted_lognormal(),
+#                                 prior = uninfpriors_crossed,
+#                                 sample_prior = "yes",
+#                                 save_pars = save_pars(all = TRUE),
+#                                 iter = 10000, 
+#                                 warmup = 2000, 
+#                                 control = list(adapt_delta = 0.95), 
+#                                 seed = 1667,
+#                                 file = "spillover_crossed_shifted_uninfpriors",
+#                                 file_refit = "on_change")
+
+# === Nested model (CRITICAL) ===
+# Uninformative priors; link = lognormal (critical)
+# critical.nested_uninf <- brm(RT ~ 1 + anim.n + gram.anim.n + gram.inan.n
+#                                + (1 + anim.n + gram.anim.n + gram.inan.n | subj) 
+#                                + (1 + anim.n + gram.anim.n + gram.inan.n | item),
+#                                data = critical.data,
+#                                family = lognormal(),
+#                                prior = uninfpriors_nested,
+#                                sample_prior = "yes",
+#                                save_pars = save_pars(all = TRUE),
+#                                iter = 10000, 
+#                                warmup = 2000, 
+#                                control = list(adapt_delta = 0.95), 
+#                                seed = 1667,
+#                                file = "models/critical_nested_uninfpriors",
+#                                file_refit = "on_change")
+
+# Narrow priors; link = lognormal (critical)
+# critical.nested_narrow <- brm(RT ~ 1 + anim.n + gram.anim.n + gram.inan.n
+#                                + (1 + anim.n + gram.anim.n + gram.inan.n | subj) 
+#                                + (1 + anim.n + gram.anim.n + gram.inan.n | item),
+#                                data = critical.data,
+#                                family = lognormal(),
+#                                prior = narrowpriors_nested,
+#                                sample_prior = "yes",
+#                                save_pars = save_pars(all = TRUE),
+#                                iter = 10000, 
+#                                warmup = 2000, 
+#                                control = list(adapt_delta = 0.95), 
+#                                seed = 1667,
+#                                file = "models/critical_nested_narrowpriors",
+#                                file_refit = "on_change")
+
+# === Nested model (SPILLOVER) ===
+# Uninformative priors; link = lognormal (spillover)
+spillover.nested_uninf <- brm(RT ~ 1 + anim.n + gram.anim.n + gram.inan.n
+                               + (1 + anim.n + gram.anim.n + gram.inan.n | subj) 
+                               + (1 + anim.n + gram.anim.n + gram.inan.n | item),
+                               data = spillover.data,
+                               family = lognormal(),
+                               prior = uninfpriors_nested,
+                               sample_prior = "yes",
+                               save_pars = save_pars(all = TRUE),
+                               iter = 10000, 
+                               warmup = 2000, 
+                               control = list(adapt_delta = 0.95), 
+                               seed = 1667,
+                               file = "models/spillover_nested_uninfpriors",
+                               file_refit = "on_change")
+
+# Narrow priors; link = lognormal (spillover)
+spillover.nested_narrow <- brm(RT ~ 1 + anim.n + gram.anim.n + gram.inan.n
+                               + (1 + anim.n + gram.anim.n + gram.inan.n | subj) 
+                               + (1 + anim.n + gram.anim.n + gram.inan.n | item),
+                               data = spillover.data,
+                               family = lognormal(),
+                               prior = narrowpriors_nested,
+                               sample_prior = "yes",
+                               save_pars = save_pars(all = TRUE),
+                               iter = 10000, 
+                               warmup = 2000, 
+                               control = list(adapt_delta = 0.95), 
+                               seed = 1667,
+                               file = "models/spillover_nested_narrowpriors",
+                               file_refit = "on_change")
+
+# Uninformative priors; link = shifted_lognormal
+# spillover.nested_shifted_uninf <- brm(RT ~ 1 + anim.n + gram.anim.n + gram.inan.n
+#                                + (1 + anim.n + gram.anim.n + gram.inan.n | subj) 
+#                                + (1 + anim.n + gram.anim.n + gram.inan.n | item),
+#                                data = spillover.data,
+#                                family = shifted_lognormal(),
+#                                prior = uninfpriors_nested,
+#                                sample_prior = "yes",
+#                                save_pars = save_pars(all = TRUE),
+#                                iter = 10000, 
+#                                warmup = 2000, 
+#                                control = list(adapt_delta = 0.95), 
+#                                seed = 1667,
+#                                file = "spillover_nested_shifted_uninfpriors",
+#                                file_refit = "on_change")
+```
+
+```{r sensitivity analysis}
+# === (1) posterior predictive check ===
+# how well do the posterior draws match the data?
+# dens_overlay: probability density
+ppc.critical.crossed_uninf <- pp_check(critical.crossed_uninf, type = "dens_overlay", ndraws = 100)
+ppc.critical.crossed_narrow <- pp_check(critical.crossed_narrow, type = "dens_overlay", ndraws = 100)
+
+ppc.spillover.crossed_uninf <- pp_check(spillover.crossed_uninf, type = "dens_overlay", ndraws = 100)
+ppc.spillover.crossed_narrow <- pp_check(spillover.crossed_narrow, type = "dens_overlay", ndraws = 100)
+ppc.spillover.crossed_inf <- pp_check(spillover.crossed_inf, type = "dens_overlay", ndraws = 100)
+
+ppc.spillover.nested_uninf <- pp_check(spillover.nested_uninf, type = "dens_overlay", ndraws = 100)
+ppc.spillover.nested_narrow <- pp_check(spillover.nested_narrow, type = "dens_overlay", ndraws = 100)
+
+# histogram per condition
+ppc_cond.critical.crossed_uninf <- ppc_stat_grouped(critical.data$RT, 
+                           posterior_predict(critical.crossed_uninf, ndraws = 500),
+                           group = critical.data$cond, stat = "mean")
+
+ppc_cond.critical.crossed_narrow <- ppc_stat_grouped(critical.data$RT, 
+                           posterior_predict(critical.crossed_narrow, ndraws = 500),
+                           group = critical.data$cond, stat = "mean")
+
+ppc_cond.spillover.crossed_uninf <- ppc_stat_grouped(spillover.data$RT, 
+                           posterior_predict(spillover.crossed_uninf, ndraws = 500),
+                           group = spillover.data$cond, stat = "mean")
+
+ppc_cond.spillover.crossed_narrow <- ppc_stat_grouped(spillover.data$RT, 
+                           posterior_predict(spillover.crossed_narrow, ndraws = 500),
+                           group = spillover.data$cond, stat = "mean")
+
+ppc_cond.spillover.crossed_inf <- ppc_stat_grouped(spillover.data$RT, 
+                           posterior_predict(spillover.crossed_inf, ndraws = 500),
+                           group = spillover.data$cond, stat = "mean")
+
+
+ppc_cond.spillover.nested_uninf <- ppc_stat_grouped(spillover.data$RT, 
+                           posterior_predict(spillover.nested_uninf, ndraws = 500),
+                           group = spillover.data$cond, stat = "mean")
+
+ppc_cond.spillover.nested_narrow <- ppc_stat_grouped(spillover.data$RT, 
+                           posterior_predict(spillover.nested_narrow, ndraws = 500),
+                           group = spillover.data$cond, stat = "mean")
+
+
+# # === (2) different prior comparison ===
+# # https://www.andreashandel.com/posts/2022-02-24-longitudinal-multilevel-bayes-3/#combine-models
+# # sample from the prior and posterior distributions
+# # interaction term: b_gram.n:anim.n
+# spillover.crossed_uninf.priors <- prior_draws(spillover.crossed_uninf)
+# spillover.crossed_uninf.post <- as_draws_df(spillover.crossed_uninf)
+# 
+# spillover.crossed_narrow.priors <- prior_draws(spillover.crossed_narrow)
+# spillover.crossed_narrow.post <- as_draws_df(spillover.crossed_narrow)
+# 
+# # create dataframe with priors and posterior draws
+# # interaction term: b_gram.n:anim.n
+# spillover.crossed.comparison <- data.frame(m1_prior = spillover.crossed_uninf.priors$`b_gram.n:anim.n`,
+#                   m1_post = spillover.crossed_uninf.post$`b_gram.n:anim.n`,
+#                   m2_prior = spillover.crossed_narrow.priors$`b_gram.n:anim.n`,
+#                   m2_post = spillover.crossed_narrow.post$`b_gram.n:anim.n`) |>
+#                             pivot_longer(cols = everything(), names_to = c("model","type"), names_pattern = "(.*)_(.*)", values_to = "value")
+# 
+# # plot probability density
+# # interaction term: b_gram.n:anim.n
+# p.spillover.crossed.comparison <- spillover.crossed.comparison |>
+#   ggplot() +
+#   geom_density(aes(x = value, color = model, linetype = type)) +
+#   theme_minimal() + 
+#   xlim(-2,+2)
+# 
+# # plot
+# p.spillover.crossed.comparison
+
+
+### run code below to plot prior and posterior distributions over parameters
+# mcmc_plot(spillover.crossed_narrow, type = "dens", variable = c("prior_b_gram.n:anim.n")) + xlim(-0.5,0.5)
+
+# mcmc_plot(spillover.crossed_narrow, type = "dens", variable = c("b_gram.n:anim.n")) + xlim(-0.5,0.5) 
+```
+
+```{r calculate and plot model posterior distributions}
+# create contrast matrix from dataRT.conditions dataframe
+X <- dataRT.conditions |>
+  select(-c(cond)) |>
+  data.matrix()
+rownames(X) <- dataRT.conditions$cond
+
+# === (1) crossed model ===
+X.crossed_uninf <- X[,1:3]
+X.crossed_uninf <-cbind(X.crossed_uninf,                               # contrasts for gram + anim
+                        "gram.n:anim.n" = c(-0.25, 0.25, -0.25, 0.25)) # contrasts for Int
+
+### a. critical region
+#### posterior draws for Pr>0 calculations
+draws.critical.crossed_uninf <- as_draws_df(critical.crossed_uninf)
+
+### b. spillover region
+### posterior draws for Pr>0 calculations
+draws.spillover.crossed_uninf <- as_draws_df(spillover.crossed_uninf)
+beta.spillover.crossed_uninf <- as.matrix(draws.spillover.crossed_uninf[, c("b_Intercept",
+                                                    "b_gram.n",
+                                                    "b_anim.n",
+                                                    "b_gram.n:anim.n")])
+
+mu.spillover.crossed_uninf <- beta.spillover.crossed_uninf %*% t(X.crossed_uninf)
+rt.spillover.crossed_uninf <- exp(mu.spillover.crossed_uninf)
+
+spillover.crossed_uninf.summary <- as_tibble(colMeans(rt.spillover.crossed_uninf), 
+                                                rownames = "cond")
+colnames(spillover.crossed_uninf.summary) <- c("cond", "mean.RT")
+
+ci <- apply(rt.spillover.crossed_uninf, 2, quantile, c(.025, .975))
+
+spillover.crossed_uninf.summary<- spillover.crossed_uninf.summary|>
+  mutate("lCI" = ci[1,]) |> 
+  mutate("uCI" = ci[2,])
+
+# display means
+spillover.crossed_uninf.summary
+
+
+# === (2) nested model ===
+### spillover region
+X.nested_uninf <- X[,3:5]
+X.nested_uninf <- cbind("Intercept" = c(1, 1, 1, 1), # add contrasts for Intercept
+                        X.nested_uninf)              # add remaining contrasts
+
+# back-transform posterior samples
+draws.spillover.nested_uninf <- as_draws_df(spillover.nested_uninf) |>
+  mutate(Intercept = (b_Intercept),
+         anim = (b_anim.n),
+         `gram:anim` = (exp(Intercept + 0.5*anim + 0.5*b_gram.anim.n)) - (exp(Intercept + 0.5*anim - 0.5*b_gram.anim.n)),
+         `gram:inan` =  (exp(Intercept - 0.5*anim + 0.5*b_gram.inan.n)) - (exp(Intercept - 0.5*anim - 0.5*b_gram.inan.n))
+         ) |>
+  select(c(`gram:anim`, `gram:inan`))
+
+ci <- apply(draws.spillover.nested_uninf, 2, quantile, c(.025, .975))
+
+spillover.nested_uninf.summary <- draws.spillover.nested_uninf |>
+  colMeans() |>
+  rbind(ci)
+
+rownames(spillover.nested_uninf.summary) <- c("mean.RT", "lCI", "uCI")
+spillover.nested_uninf.summary <- as.data.frame(t(spillover.nested_uninf.summary))
+spillover.nested_uninf.summary <- rownames_to_column(spillover.nested_uninf.summary, "cond")
+
+# display mean of differences
+spillover.nested_uninf.summary
+
+
+# === PLOTTING ===
+# plot spillover posterior distribution by condition
+p.spillover.crossed_uninf.posteriors <- mcmc_areas(
+  rt.spillover.crossed_uninf,
+  pars = c("ANIM-DOM", "ANIM-NODOM", "INAN-DOM", "INAN-NODOM"),
+  prob = 0.95, 
+  prob_outer = 0.99, 
+  point_est = "mean") +
+  
+  labs(x='RT (ms)',
+       title = "Spillover region") +
+  
+  coord_flip() +
+  
+  theme_classic() +
+  
+  theme(plot.title = element_text(size = 14, face = "bold"),
+        axis.title = element_text(size=12),
+        axis.text = element_text(size = 10),
+        legend.position = "bottom")
+
+### plot
+p.spillover.crossed_uninf.posteriors
+
+# plot spillover posterior distribution for gram:anim and gram:inan
+p.spillover.nested_uninf.posteriors <- mcmc_areas(
+  draws.spillover.nested_uninf,
+  pars = c("gram:anim", "gram:inan"),
+  prob = 0.95, 
+  prob_outer = 0.99, 
+  point_est = "mean") +
+  
+  scale_x_continuous(breaks=seq(-150,50, by=50), limits = c(-150,50)) +
+  
+  scale_y_discrete(labels = c("gram:anim", "gram:inan")) +
+  
+  labs(x='diff (ms)',
+       title = "Spillover region") +
+  
+  theme_classic() +
+  
+  theme(plot.title = element_text(size = 14, face = "bold"),
+        axis.title = element_text(size=12),
+        axis.text = element_text(size = 10),
+        legend.position = "bottom")
+
+### plot
+p.spillover.nested_uninf.posteriors
+```
+
+```{r calculate Pr>0}
+### Pr>0 calculations
+# critical region, crossed model
+Pr.critical.crossed_uninf.gram <- sum(draws.critical.crossed_uninf$b_gram.n > 0) / length(draws.critical.crossed_uninf$b_gram.n)
+
+Pr.critical.crossed_uninf.anim <- sum(draws.critical.crossed_uninf$b_anim.n > 0) / length(draws.critical.crossed_uninf$b_anim.n)
+
+Pr.critical.crossed_uninf.Int <- sum(draws.critical.crossed_uninf$`b_gram.n:anim.n` < 0) / length(draws.critical.crossed_uninf$`b_gram.n:anim.n`)
+
+# spillover region, crossed model
+Pr.spillover.crossed_uninf.gram <- sum(draws.spillover.crossed_uninf$b_gram.n > 0) / length(draws.spillover.crossed_uninf$b_gram.n)
+
+Pr.spillover.crossed_uninf.anim <- sum(draws.spillover.crossed_uninf$b_anim.n > 0) / length(draws.spillover.crossed_uninf$b_anim.n)
+
+Pr.spillover.crossed_uninf.Int <- sum(draws.spillover.crossed_uninf$`b_gram.n:anim.n` < 0) / length(draws.spillover.crossed_uninf$`b_gram.n:anim.n`)
+
+# spillover region, nested model
+Pr.spillover.nested_uninf.gram.anim <- sum(draws.spillover.nested_uninf$`gram:anim` < 0) / length(draws.spillover.nested_uninf$`gram:anim`)
+
+Pr.spillover.nested_uninf.gram.inan <- sum(draws.spillover.nested_uninf$`gram:inan` < 0) / length(draws.spillover.nested_uninf$`gram:inan`)
+```
+
+```{r Bayes Factor evaluation for gram.n:anim.n at 0 (Savage-Dickey)}
+### print priors
+# kable(select(uninfpriors_crossed, c("prior", "class", "coef")))
+# kable(select(narrowpriors_crossed, c("prior", "class", "coef")))
+# kable(select(infpriors_crossed, c("prior", "class", "coef")))
+
+# === SAVAGE-DICKEY ===
+### (1) wide uninformative prior
+h01.uninf <- hypothesis(spillover.crossed_uninf, "gram.n:anim.n = 0")
+bf10_sd.uninf <- 1 / h01.uninf$hypothesis$Evid.Ratio    # inverse to get BF10
+
+### (2) narrow uninformative prior
+h01.narrow <- hypothesis(spillover.crossed_narrow, "gram.n:anim.n = 0")
+bf10_sd.narrow <- 1 / h01.narrow$hypothesis$Evid.Ratio    # inverse to get BF10
+
+### (3) informative prior
+h01.inf <- hypothesis(spillover.crossed_inf, "gram.n:anim.n = 0")
+bf10_sd.inf <- 1 / h01.inf$hypothesis$Evid.Ratio       # inverse to get BF10
+
+### print results
+bf10_sd.uninf
+bf10_sd.narrow
+bf10_sd.inf
+```
+
+```{r Bayes Factor evaluation for gram.n:anim.n at 0 (bridge sampling)}
+#| eval: false
+
+# === BRIDGE SAMPLING ===
+# fit crossed models without interaction term
+fit.m0.uninf <- update(spillover.crossed_uninf,
+                       formula = RT ~ 1 + gram.n + anim.n 
+                                + (1 + gram.n + anim.n + gram.n:anim.n | subj) 
+                                + (1 + gram.n + anim.n + gram.n:anim.n | item),
+                       seed = 1667,
+                       file = "models/updated_spillover.crossed_uninf",
+                       file_refit = "on_change")
+
+fit.m0.narrow <- update(spillover.crossed_narrow,
+                       formula = RT ~ 1 + gram.n + anim.n 
+                                + (1 + gram.n + anim.n + gram.n:anim.n | subj) 
+                                + (1 + gram.n + anim.n + gram.n:anim.n | item),
+                       seed = 1667,
+                       file = "models/updated_spillover.crossed_narrow",
+                       file_refit = "on_change")
+
+fit.m0.inf <- update(spillover.crossed_inf,
+                       formula = RT ~ 1 + gram.n + anim.n 
+                                + (1 + gram.n + anim.n + gram.n:anim.n | subj) 
+                                + (1 + gram.n + anim.n + gram.n:anim.n | item),
+                       seed = 1667,
+                       file = "models/updated_spillover.crossed_inf",
+                       file_refit = "on_change")
+
+# compute the marginal likelihoods using bridge sampling
+ml_m1.uninf <- bridge_sampler(spillover.crossed_uninf, repetitions = 2, silent = TRUE)
+ml_m1.narrow <- bridge_sampler(spillover.crossed_narrow, repetitions = 2, silent = TRUE)
+ml_m1.inf <- bridge_sampler(spillover.crossed_inf, repetitions = 2, silent = TRUE)
+
+ml_m0.uninf <- bridge_sampler(fit.m0.uninf, repetitions = 2, silent = TRUE)
+ml_m0.narrow <- bridge_sampler(fit.m0.narrow, repetitions = 2, silent = TRUE)
+ml_m0.inf <- bridge_sampler(fit.m0.inf, repetitions = 2, silent = TRUE)
+
+bf10_bridge.uninf <- exp(ml_m1.uninf$logml - ml_m0.uninf$logml)  # one BF per run
+bf10_bridge.uninf <- c(savage_dickey = bf10_sd.uninf, bridge = bf10_bridge.uninf)
+
+bf10_bridge.narrow <- exp(ml_m1.narrow$logml - ml_m0.narrow$logml)  # one BF per run
+bf10_bridge.narrow <- c(savage_dickey = bf10_sd.narrow, bridge = bf10_bridge.narrow)
+
+bf10_bridge.inf <- exp(ml_m1.inf$logml - ml_m0.inf$logml)  # one BF per run
+bf10_bridge.inf <- c(savage_dickey = bf10_sd.inf, bridge = bf10_bridge.inf)
+
+### print results
+bf10_bridge.uninf
+bf10_bridge.narrow
+bf10_bridge.inf
+```
+
+```{r model comparison (LOO)}
+#| eval: false
+
+loo.uninf <- loo_compare(loo(spillover.crossed_uninf), loo(fit.m0.uninf))
+loo.narrow <- loo_compare(loo(spillover.crossed_narrow), loo(fit.m0.narrow))
+loo.inf <- loo_compare(loo(spillover.crossed_inf), loo(fit.m0.inf))
+
+### print loo comparisons
+loo.uninf
+loo.narrow
+loo.inf
+```
+
+# Introduction
+
+## Background
+
+Differential object marking (**DOM**) refers to a state of affairs in some of the world's languages whereby a subset of direct objects (DOs) can receive a special case marker [@aissenDifferentialObjectMarking2003].
+In most varieties of Spanish, DOM is generally triggered in contexts where the DO has both \[+animate, +specific\] features [@torregoDependenciesObjects1998; @fabregasDifferentialObjectMarking2013; @gerardsDifferentialObjectMarking2023], as in (@DOM-animate) and (@DOM-inanimate) below.
+
+```{r spanish DOM glosses}
+#| output: true
+
+span1_gloss <- as_gloss(
+  original = "He encontrado *(a) la niña.",
+  parsed = "have.1SG found DOM the girl",
+  translation = "I found the girl.",
+  label = "DOM-animate",
+  source = "Obligatory DOM marking with animate direct objects"
+)
+
+span2_gloss <- as_gloss(
+  original = "He encontrado (*a) la silla",
+  parsed = "have.1SG found DOM the chair",
+  translation = "I found the chair.",
+  label = "DOM-inanimate",
+  source = "No DOM marking with inanimate direct objects"
+)
+
+span1_gloss
+span2_gloss
+```
+
+@jegerskiProcessingObjectMarker2018 investigated the real-time processing of case marking among bilingual Spanish-English speakers in the United States using a self-paced reading task.
+The study targeted two participant groups: *heritage bilingual* speakers, who had lived in the US since a young age and were exposed to both languages by age 5, and *later bilingual* speakers, who had not begun learning English until ages 12 to 16.
+The goal of the study was to determine whether the online sentence processing behavior of both bilingual groups was affected by the presence or absence of the case marker *a* in both ditransitive and transitive predicates.
+
+The study found that both groups were sensitive to the absence of the case marker on animate indirect objects in ditransitive predicates.
+There was, however, an **Animacy Asymmetry** with respect to direct objects in ditransitive predicates: both groups were sensitive to DOM with inanimate direct objects, but there was no significant sensitivity to animate direct objects.
+That is, marked inanimates triggered longer reading times, but unmarked animates did not do so: \*INAN~DOM~ \> INAN~NoDOM~ ≃ \*ANIM~NoDOM~ ≃ ANIM~DOM~.
+
+These results conflict with those found in @jegerskiProcessingCaseNearnative2015 and @jegerskiProcessingCaseIntermediate2021, where monolingual L1 Spanish speakers showed fully significant grammaticality effects with the absence of DOM on animate direct objects.
+That is, unmarked animates triggered longer reading times than marked animates.
+Crucially, the same studies found that L2 Spanish speakers were not sensitive to DOM on animates, as @fig-jegerski-2015 illustrates for @jegerskiProcessingCaseNearnative2015.
+
+A significant limitation in @jegerskiProcessingCaseNearnative2015 and @jegerskiProcessingCaseIntermediate2021, however, is that the grammaticality effect was only observed in the critical region and did not spill over.
+Moreover, the stimuli used in these studies only included animate direct objects; therefore, we still do not know to what extent, if any at all, there exists an Animacy Asymmetry in the group of monolingual L1 Spanish speakers, with respect to the online processing of DOM.
+
+![Reading times in Jegerski (2015). Only L1 Spanish speakers were sensitive to DOM on animate nouns.](images/jegerski2015_DOM_RT.png){#fig-jegerski-2015}
+
+Turning to production and acceptability judgment data, however, @bautista-maldonadoExperimentalInvestigationDifferential2019 found that monolingual speakers of Mexican Spanish almost categorically marked definite animate objects (97.8% marked) in a production task, but did not find expansion of DOM to definite inanimate objects (3% marked).
+In an offline acceptability judgment task, however, the researchers found that unmarked definite animates received an average rating of 2.3 on a 7-point Likert scale, whereas marked definite inanimates received an average rating of 3.
+These results suggest that speakers do not overextend DOM to inanimates in production, but that marked inanimates are more acceptable than unmarked animates in acceptability judgments.
+
+Nevertheless, as pointed out by @wallDifferentialMarkingInanimate2025, the experimental design in @bautista-maldonadoExperimentalInvestigationDifferential2019 poses a problem for the intended comparison, since the researchers used different verbs for animate and inanimate nouns. In their own production task, @wallDifferentialMarkingInanimate2025 controlled for verbs that subcategorize both animates and inanimates and found much higher percentages of DOM with inanimates in canonical transitive predicates: slightly below 5% in Madrid, but at least twice this proportion in Latin American cities (Mexico City, Lima, and Montevideo).
+With respect to animate nouns, they also found a higher proportion of unmarked animates in the Latin American cities than in Madrid.
+
+## Research questions and hypotheses
+
+The present study investigated the effects of DOM on sentence processing of native-Spanish speakers, partially replicating the experimental setup in @jegerskiProcessingObjectMarker2018.
+This study did not focus on heritage speakers; instead, participants were both monolingual and bilingual speakers living either in Spanish-speaking countries or in the US.
+We sought to answer two main research questions:
+
+1.  **Grammaticality:** are readers sensitive to the grammaticality of DOM?
+2.  **Animacy Asymmetry:** do animate and inanimate nouns differ in the size of their Grammaticality Effect?
+
+The first research question intended to confirm the finding that ungrammatical sentences were read more slowly than grammatical sentences.
+However, previous sentence processing studies focusing on non-heritage speakers only included animate nouns.
+This study addresses that gap by including both animate and inanimate direct objects as experimental conditions; we thus hope to determine whether the findings with animates replicate to inanimates.
+The second research question addresses the findings in @jegerskiProcessingObjectMarker2018, which suggest that heritage speakers were only sensitive to DOM on inanimates.
+Our goal is to determine to what extent, if any, this Animacy Asymmetry exists for non-heritage speakers, since previous studies have found that this group of speakers is indeed sensitive to DOM on animates.
+
+Given the above, and considering previous results from the sentence processing literature, we hypothesized that speakers should be sensitive to the grammaticality of DOM within both animate and inanimate conditions.
+We further hypothesized that speakers should be more sensitive to DOM on inanimate nouns than on animate nouns, that is, that the Grammaticality Effect should be larger with inanimates than animates.
+Our reasoning for this hypothesis followed insights from the results of the production studies reported above, where it was found that, although a relatively considerable percentage of inanimate nouns were marked, DOM was in general not overextended to inanimates.
+Therefore, we believed that speakers should encounter more processing difficulties with marked inanimates than with unmarked animates, especially considering that production studies have shown that the percentage of unmarked animates can be as high as 22% in some Latin American cities, suggesting that speakers should not encounter as much processing difficulties in those cases.
+
+# Method
+
+## Participants
+
+We recruited a total of 40 self-reported native-Spanish speaking participants (mean age `{r} round(mean(dataSubj$age),1)`). Of these, 11 participants were recruited via word-of-mouth and were not compensated for their participation. The remaining 29 participants were recruited through the *Prolific* online platform and received USD1.25 for their participation. Participants were selected from a pool of those who self-reported Spanish as both their native *and* primary language. Most participants took 7-10 minutes to complete the experiment.
+
+## Materials
+
+20 experimental items were adapted from those used in @jegerskiProcessingCaseNearnative2015, @jegerskiProcessingObjectMarker2018, and @jegerskiProcessingCaseIntermediate2021.
+We implemented a $2\times2$ within-subjects design that crossed two factors: [Animacy]{.smallcaps}, i.e., whether the direct object of the sentence is *Animate* or *Inanimate*, and [Grammaticality]{.smallcaps}, i.e., whether the resulting sentence is *Grammatical* or *Ungrammatical*.
+An example test item is included in @tbl-test-item.
+Grammatical sentences are those where (i) an animate object receives DOM and (ii) where an inanimate object does **not** receive DOM.
+Ungrammatical sentences, on the other hand, are those where (iii) an animate object does **not** receive DOM and (iv) where an inanimate object receives DOM. 
+
+A number of changes were made to the original test items.
+First, only the animate conditions used in the original experiments had been made available online; therefore, corresponding inanimate conditions were created for each item.
+Second, some of the verbs were changed in order to be more compatible with both animate and inanimate objects, e.g., *querer* 'like' and *abrazar* 'hug' were replaced with *buscar* 'look for' and *oír* 'hear'.
+Finally, in order to keep item length consistent, we ensured that the subject of each item was a common noun, preceded by the appropriate definite determiner, and that each sentence ended in a three-word adjunct.
+This entailed replacing proper noun subjects, which lacked a definite determiner, and two-word adjuncts that were present in some of the original test items.
+The adjunct immediately followed the object, which allowed us to observe possible spillover effects.
+
+Each item was exactly eight words long.
+In order to control for segment length, as in the original experiments, all direct objects were masculine and singular, since the DOM marker *a* fuses with the definite masculine singular determiner *el*, resulting in *al*.
+
+| Animacy | Grammaticality | Sentence |
+|:-----------------|:-----------------|:------------------------------------|
+| Animate | Grammatical | La ministra visita **al** presidente todos los meses. |
+| Animate | Ungrammatical | La ministra visita **el** presidente todos los meses |
+| Inanimate | Grammatical | La ministra visita **el** ayuntamiento todos los meses. |
+| Inanimate | Ungrammatical | La ministra visita **al** ayuntamiento todos los meses. |
+
+: Sample test item from the self-paced reading experiment. English translation: "The minister visits the president/city hall every month." {#tbl-test-item}
+
+## Procedure
+
+The experiment was run on the web-based platform PCIbex [@zehrPennControllerInternetBased2018].
+Participants completed the experiment remotely on their own computers via a link distributed via *Prolific*.
+Participants provided consent and completed a short demographic questionnaire before starting the experiment; they were also given instructions and completed 3 practice trials.
+During the experiment, participants read each sentence one word at a time and were instructed to press the space bar to advance to the following word.
+Each sentence was followed by a forced-choice comprehension question, which participants could answer by clicking on the appropriate response.
+No feedback was given on their performance on comprehension questions.
+The experiment automatically advanced to the following sentence and sentences and comprehension questions were separated from one another by a 300ms interval.
+
+Test sentences were distributed across 4 lists in a Latin Square design and were alternated with 20 filler sentences of comparable length and complexity.
+Filler sentences were constructed with intransitive verbs and verbs that select for prepositional complements, in order to avoid biasing participants toward the grammatical conditions in sentences with direct objects.
+
+The procedure of the present experiment consists a second point of departure from the original experiments.
+First, in the original experiments, participants read each sentence in phrasal increments, as in (@jegerski-item-presentation) below.
+Moreover, the original experiments were conducted in-person and deployed on the SuperLab stimulus presentation software [@cedruscorporationSuperLab1992].
+Finally, the original experiments also combined the DOM stimuli with ditransitive stimuli, thus being considerably longer in length, and also included additional tasks.
+@jegerskiProcessingCaseNearnative2015 consisted of an additional offline acceptability judgment task and a proficiency test; @jegerskiProcessingObjectMarker2018 included a timed acceptability judgment task and a proficiency test; and @jegerskiProcessingCaseIntermediate2021 had an additional proficiency test.
+
+```{r original experiment test item presentation}
+#| output: true
+
+span3_gloss <- as_gloss(
+  original = "María / conoce / al director / de la escuela.",
+  parsed = "Maria / knows / the.DOM principal / of the school",
+  translation = "Maria knows the school's principal.",
+  label = "jegerski-item-presentation",
+  source = "Presentation of test items in Jegerski (2015, 2018, 2021)"
+)
+
+span3_gloss
+```
+
+## Analysis
+
+No subject were excluded from the statistical analysis since all had an accuracy greater than 75% on the comprehension questions (min. subject accuracy `{r} min(dataSubj$acc)`; mean `{r} round(mean(dataSubj$acc),2)`).
+Reading times of less than 100ms or greater than 3000ms were excluded from the dataset prior to statistical analysis.
+This led to the loss of `{r} n_excl` data points (`{r} round(n_excl.pc*100)`% of the overall data).
+
+We fit linear Bayesian mixed-effects (i.e., hierarchical) regression models to our data using the *brms* package [@burknerBrmsPackageBayesian2017] in R [@rcoreteamLanguageEnvironmentStatistical2026].
+For each region of interest, we fit two models.
+First, we fit a crossed model that contained fixed effects for the two experimental conditions, [Animacy]{.smallcaps} and [Grammaticality]{.smallcaps}, as well as the interaction between these two terms.
+The [Animacy]{.smallcaps} contrast compared the difference in reading times between *Animate* and *Inanimate* direct objects, whereas the [Grammaticality]{.smallcaps} contrast compared the difference between the *Grammatical* and *Ungrammatical* conditions. 
+The interaction term in the crossed model tested whether [Grammaticality]{.smallcaps} interacts with [Animacy]{.smallcaps}.
+
+If there was evidence for an interaction of [Grammaticality]{.smallcaps} and [Animacy]{.smallcaps}, we fit a second, nested model, which had a fixed effect for [Animacy]{.smallcaps} and separate fixed effects for [Grammaticality]{.smallcaps} within the *Animate* conditions and within the *Inanimate* conditions.
+This enabled us to estimate the size of the Grammaticality Effect for *Animate* and *Inanimate* direct objects separately.
+
+Finally, the fixed effects of both the crossed and nested models were simple-difference contrast coded, as shown in @tbl-contrast-crossed and @tbl-contrast-nested.
+With simple-difference coding, the intercept represents the average across all conditions (i.e., the grand mean), while the slopes represent the difference between the two factors of each condition.
+
+| Condition | [Animacy]{.smallcaps} | [Grammaticality]{.smallcaps} | [Grammaticality:Animacy]{.smallcaps} |
+|:-----------------|:-----------------|:-----------------|--------------------|
+| Animate-DOM | 0.5 | -0.5 | -0.25 |
+| Animate-NoDOM | 0.5 | 0.5 | 0.25 |
+| Inanimate-DOM | -0.5 | 0.5 | -0.25 |
+| Inanimate-NoDOM | -0.5 | -0.5 | 0.25 |
+
+: Contrast coding scheme for the crossed model. {#tbl-contrast-crossed}
+
+| Condition | [Animacy]{.smallcaps} | [Grammaticality:Animate]{.smallcaps} | [Grammaticality:Inanimate]{.smallcaps} |
+|:-----------------|:-----------------|-------------------|-------------------|
+| Animate-DOM | 0.5 | -0.5 | 0 |
+| Animate-NoDOM | 0.5 | 0.5 | 0 |
+| Inanimate-DOM | -0.5 | 0 | -0.5 |
+| Inanimate-NoDOM | -0.5 | 0 | 0.5 |
+
+: Contrast coding scheme for the nested model. {#tbl-contrast-nested}
+
+All models had maximal random-effect structures [@barrRandomEffectsStructure2013], with random intercepts and slopes for both participants and items.
+The dependent variable was the raw RT (in miliseconds), and we used a log-normal link function.
+We set uninformative Gaussian priors over all fixed effects ($\mu = 0, \sigma = 1$) and the intercept ($\mu = 0, \sigma = 10$), as well as a regularizing LKJ prior ($\eta = 2$) on the correlation of random effects [@nicenboimExploratoryConfirmatoryAnalyses2018].
+Models were run with four Monte Carlo Markov Chains in parallel, with 10,000 samples each. 
+The first 2000 samples were discarded as warm-up, leaving a total of 32,000 post-warm-up samples for each model.
+For all models reported below, the *R-hat* statistic was at either 1.0 or 1.01 for all fixed effect parameters, and both *Bulk ESS* and *Tail ESS* were well-above 400.
+
+We modeled RTs at two regions of interest: the *Critical* region (n = 5), which corresponds to the direct object of the sentence, and the *Spillover* region (n = 6), which corresponds to the first word of the adjunct that immediately followed the direct object.
+
+## Results
+
+Mean word-by-word RTs are plotted in @fig-meanRT-region.
+The mean RTs per condition in the *Critical* and *Spillover* region are summarized in @tbl-cond-mean-critical and @tbl-cond-mean-spillover.
+
+```{r plot mean RT data}
+#| output: true
+#| label: fig-meanRT-region
+#| fig-width: 10
+#| fig-cap: "Normalized log mean RT by word region"
+
+p.meanRT
+```
+
+```{r mean RT per condition (critical)}
+#| output: true
+#| label: tbl-cond-mean-critical
+#| tbl-cap: "Mean RT (ms) and SE per condition in the critical region."
+
+critical.data.summary[,-c(3)] |>
+  mutate(across(where(is.numeric), round, 2)) |>
+  kable()
+
+```
+
+```{r mean RT per condition (spillover)}
+#| output: true
+#| label: tbl-cond-mean-spillover
+#| tbl-cap: "Mean RT (ms) and SE per condition in the spillover region."
+
+spillover.data.summary[,-c(3)] |>
+  mutate(across(where(is.numeric), round, 2)) |>
+  kable()
+```
+
+### Critical region
+
+Starting with the **critical region**, @tbl-params-critical summarizes the mean of the posterior distribution over the fixed-effect parameters of the crossed model, along with the 95% posterior credible interval (CrI).
+
+The analysis reveals that there is no clear evidence for a main effect of [Animacy]{.smallcaps} in the critical region (Pr($\beta > 0$) = `{r} round(Pr.critical.crossed_uninf.anim, 2)`), but that there is some evidence for a main effect of [Grammaticality]{.smallcaps} in the critical region (Pr($\beta > 0$) = `{r} round(Pr.critical.crossed_uninf.gram, 2)`), suggesting that the *Ungrammatical* conditions were read more slowly than the *Grammatical* conditions.
+There was unclear evidence for a [Grammaticality]{.smallcaps} $\times$ [Animacy]{.smallcaps} interaction in the expected direction in the critical region (Pr($\beta < 0$) = `{r} round(Pr.critical.crossed_uninf.Int, 2)`).
+Since the 95% CrI for the [Grammaticality]{.smallcaps} $\times$ [Animacy]{.smallcaps} interaction overlaps with 0, we did not fit a nested model for the critical region.
+
+```{r crossed model parameters in critical region (uninf priors)}
+#| output: true
+#| label: tbl-params-critical
+#| tbl-cap: "Mean and 95% CrI for fixed effects in the crossed model, for the critical region."
+
+kable(apply(fixef(critical.crossed_uninf)[,c(-2)], 2, round, 2))
+```
+
+### Spillover region
+
+Turning to the **spillover region**, @tbl-params-spillover summarizes the mean of the posterior distribution over the fixed-effect parameters of the crossed model, along with the 95% posterior credible interval (CrI).
+
+The analysis again reveals that there is no clear evidence for a main effect of [Animacy]{.smallcaps} in the spillover region (Pr($\beta > 0$) = `{r} round(Pr.spillover.crossed_uninf.anim, 2)`), but that there is clear evidence for a main effect of [Grammaticality]{.smallcaps} in the spillover region (Pr($\beta > 0$) = `{r} round(Pr.spillover.crossed_uninf.gram, 2)`), suggesting again that RTs were overall slower in the *Ungrammatical* conditions than in the *Grammatical* conditions.
+There was evidence for a [Grammaticality]{.smallcaps} $\times$ [Animacy]{.smallcaps} interaction in the expected direction in the spillover region (Pr($\beta < 0$) = `{r} round(Pr.spillover.crossed_uninf.Int, 2)`).
+@fig-spillover.crossed_uninf.posteriors displays the marginal posterior distribution over mean RT estimates per condition, from the crossed model, back-transformed to milliseconds.
+
+```{r crossed model parameters in spillover region (uninf priors)}
+#| output: true
+#| label: tbl-params-spillover
+#| tbl-cap: "Mean and 95% CrI for fixed effects in the crossed model, for the spillover region."
+
+kable(apply(fixef(spillover.crossed_uninf)[,c(-2)], 2, round, 2))
+```
+
+```{r plot condition means crossed}
+#| output: true
+#| label: fig-spillover.crossed_uninf.posteriors
+#| fig-width: 10
+#| fig-cap: "Posterior mean RT in milliseconds per condition, for the crossed model."
+
+p.spillover.crossed_uninf.posteriors
+```
+
+Since there was evidence for the [Grammaticality]{.smallcaps} $\times$ [Animacy]{.smallcaps} interaction in the spillover region, we subsequently fit a nested model to gain further insight into the source of this interaction. 
+@tbl-params-nested summarizes the mean of the posterior distribution over the fixed-effect parameters of the nested model, along with the 95% posterior credible interval (CrI).
+
+There is some evidence for an effect of [Grammaticality]{.smallcaps} within the *Animate* conditions (Pr($\beta < 0$) = `{r} round(Pr.spillover.nested_uninf.gram.anim, 2)`), and there is clear evidence for an effect of [Grammaticality]{.smallcaps} within the *Inanimate* conditions (Pr($\beta < 0$) = `{r} round(Pr.spillover.nested_uninf.gram.inan, 2)`).
+@fig-spillover.nested_uninf.posteriors displays the marginal posterior distribution over the Grammaticality Effect within the *Animate* and *Inanimate* conditions, from the nested model, back-transformed to milliseconds.
+The model for the spillover region estimates an average Grammaticality Effect of -31ms [-68,4] within the *Animate* conditions, whose 95% CrI overlaps with 0, and an average Grammaticality Effect of -79ms [-116,-45] within the *Inanimate* conditions.
+
+```{r nested model parameters in spillover region (uninf priors)}
+#| output: true
+#| label: tbl-params-nested
+#| tbl-cap: "Mean and 95% CrI for fixed effects in the nested model, for the spillover region."
+
+kable(apply(fixef(spillover.nested_uninf)[,c(-2)], 2, round, 2))
+```
+
+```{r plot diff means nested}
+#| output: true
+#| label: fig-spillover.nested_uninf.posteriors
+#| fig-width: 10
+#| fig-cap: "Posterior mean grammaticality effect in milliseconds within the Animate and Inanimate conditions, for the nested model."
+
+p.spillover.nested_uninf.posteriors
+```
+
+# Sensitivity analysis
+
+## Posterior predictive checks
+
+We conducted posterior predictive checks of the models reported above in order to determine how well data sampled from the posterior distribution over each model's parameters fit the actual experimental data.
+
+@fig-ppc-crossed-critical and @fig-ppc-crossed report the results for the crossed model at the critical and spillover regions, respectively, while @fig-ppc-nested reports the results for the nested model at the spillover region.
+The black lines represent the actual experimental data, while the blue lines represent posterior samples.
+The posterior predictive checks suggest that all three models reported above are good fits for the experimental data.
+
+```{r ppc crossed model (critical)}
+#| output: true
+#| label: fig-ppc-crossed-critical
+#| fig-cap: "Posterior predictive check for crossed model at critical region."
+
+(ppc.critical.crossed_uninf + 
+    labs(title = "Crossed model (critical)") + 
+    theme(plot.title = element_text(size = 14, face = "bold"))
+  ) / ppc_cond.critical.crossed_uninf
+```
+
+```{r ppc crossed model (spillover)}
+#| output: true
+#| label: fig-ppc-crossed
+#| fig-cap: "Posterior predictive check for crossed model at spillover region."
+
+(ppc.spillover.crossed_uninf + 
+    labs(title = "Crossed model (spillover)") + 
+    theme(plot.title = element_text(size = 14, face = "bold"))
+  ) / ppc_cond.spillover.crossed_uninf
+```
+
+```{r ppc nested model}
+#| output: true
+#| label: fig-ppc-nested
+#| fig-cap: "Posterior predictive check for nested model at spillover region."
+
+(ppc.spillover.nested_uninf +
+    labs(title = "Nested model (spillover)") + 
+    theme(plot.title = element_text(size = 14, face = "bold"))
+  ) / ppc_cond.spillover.nested_uninf
+```
+
+## Bayes Factor evaluation and cross-validation
+
+We further conducted a Bayes Factor evaluation of the hypothesis that there is an Animacy Asymmetry, i.e., that the size of the Grammaticality Effect differs within the *Animate* and *Inanimate* conditions.
+Since there was only clear evidence for the [Grammaticality]{.smallcaps} $\times$ [Animacy]{.smallcaps} interaction in the spillover region, we restricted the Bayes Factor evaluation to the crossed model fit at the spillover region.
+
+We compared the base crossed model, M1 in @eq-int-m1, to a simpler model without the fixed-effect interaction of [Grammaticality]{.smallcaps} and [Animacy]{.smallcaps}, M0 in @eq-int-m0, using the Savage-Dickey method.
+We also conducted the Bayes Factor evaluation using the bridge sampling method, which yielded similar results.
+Therefore, we only report on the results of the Savage-Dickey method below.
+Finally, we computed LOO cross-validation on the models, for which we report the elpd_diff and se_diff statistics below.
 
 $$
-p(x) = \frac{e^{-\lambda} \lambda^{x}}{x !}
-$$ {#eq-poisson}
+M1_{crossed}: \mu_n = \alpha + \beta_{gram} \cdot gram_n + \beta_{anim} \cdot anim_n + \beta_{gram \times anim} \cdot gram_n \cdot anim_n
+$$ {#eq-int-m1}
 
-where $\lambda$ is the rate of eruptions per year. Using @eq-poisson, the probability of an eruption in the next $t$ years can be calculated.
+$$
+M0_{crossed}: \mu_n = \alpha + \beta_{gram} \cdot gram_n + \beta_{anim} \cdot anim_n \phantom{+ \beta_{gram \times anim} \cdot gram_n \cdot anim_n}
+$$ {#eq-int-m0}
 
-| Name                 | Year   |
-| -------------------- | ------ |
-| Current              | 2021   |
-| Teneguía             | 1971   |
-| Nambroque            | 1949   |
-| El Charco            | 1712   |
-| Volcán San Antonio   | 1677   |
-| Volcán San Martin    | 1646   |
-| Tajuya near El Paso  | 1585   |
-| Montaña Quemada      | 1492   |
+BF~10~ = `{r} round(bf10_sd.uninf, 2)` under a Normal(0, 1) prior on $\beta_{gram \times anim}$. elpd_diff = -1.9 (se_diff = 1.7).
+This is the prior that was used in the analysis above.
+Since BF~10~ < 0, this favors the null, that is, M0.
 
-: Recent historic eruptions on La Palma {#tbl-history}
+Nevertheless, the uninformative prior used in the analysis is extremely wide, which has the effect of favoring the null.
+Therefore, we conducted the Bayes Factor evaluation for models fit with two other priors.
+First, BF~10~ = `{r} round(bf10_sd.narrow, 2)` under a Normal(0, 0.1) prior on $\beta_{gram \times anim}$. elpd_diff = -1.6 (se_diff = 1.3).
+This provides anecdotal evidence for M1.
+Second, BF~10~ = `{r} round(bf10_sd.inf, 2)` under a Normal(-0.1, 0.1) prior on $\beta_{gram \times anim}$. elpd_diff = -2.0 (se_diff = 1.6).
+This provides moderate evidence for M1.
+The latter prior on $\beta_{gram \times anim}$ was centered around -0.1 since, based on previous research, we expected the interaction of grammaticality and animacy to be negative.
 
-@tbl-history summarises the eruptions recorded since the colonization of the islands by Europeans in the late 1400s.
+@fig-BF10-uninf, @fig-BF10-narrow, and @fig-BF10-inf display the posterior density, along with the prior density at Normal(0, 1), Normal(0, 0.1) and Normal(-0.1, 0.1), from top to bottom.
 
-![Map of La Palma](images/la-palma-map.png){#fig-map}
+```{r plot prior and posterior for M1 - uninf}
+#| output: true
+#| label: fig-BF10-uninf
+#| fig-width: 10
+#| fig-cap: "Comparison between wide uninformative prior and posterior over gram.n:anim.n at 0 for crossed model, at spillover region."
 
-La Palma is one of the west most islands in the Volcanic Archipelago of the Canary Islands (@fig-map). 
+# Visualize the prior and posterior at 0 for M1
+plot(h01.uninf)
+```
 
-{{< embed notebooks/explore-earthquakes.qmd#fig-spatial-plot >}}
+```{r plot prior and posterior for M1 - narrow}
+#| output: true
+#| label: fig-BF10-narrow
+#| fig-width: 10
+#| fig-cap: "Comparison between narrow uninformative prior and posterior over gram.n:anim.n at 0 for crossed model, at spillover region."
 
-@fig-spatial-plot shows the location of recent Earthquakes on La Palma.
+# Visualize the prior and posterior at 0 for M1
+plot(h01.narrow) 
+```
 
-## Data & Methods {#sec-data-methods}
+```{r plot prior and posterior for M1 - inf}
+#| output: true
+#| label: fig-BF10-inf
+#| fig-width: 10
+#| fig-cap: "Comparison between informative prior and posterior over gram.n:anim.n at 0 for crossed model, at spillover region."
 
-## Conclusion
+# Visualize the prior and posterior at 0 for M1
+plot(h01.inf)  
+```
 
-## References {.unnumbered}
+The posterior predictive checks confirm that the crossed models fit with narrow uninformative and informative priors are also good fits for the data, as shown in @fig-ppc-crossed-narrow and @fig-ppc-crossed-inf.
 
-:::{#refs}
+```{r ppc crossed model (critical)}
+#| output: true
+#| label: fig-ppc-crossed-narrow
+#| fig-cap: "Posterior predictive check for crossed model with narrow uninformative priors, at spillover region."
 
+(ppc.spillover.crossed_narrow + 
+    labs(title = "Crossed model (narrow priors)") + 
+    theme(plot.title = element_text(size = 14, face = "bold"))
+  ) / ppc_cond.spillover.crossed_narrow
+```
+
+```{r ppc crossed model (critical)}
+#| output: true
+#| label: fig-ppc-crossed-inf
+#| fig-cap: "Posterior predictive check for crossed model with informative prior, at spillover region."
+
+(ppc.spillover.crossed_inf + 
+    labs(title = "Crossed model (informative prior)") + 
+    theme(plot.title = element_text(size = 14, face = "bold"))
+  ) / ppc_cond.spillover.crossed_inf
+```
+
+# Discussion
+
+## General discussion
+
+We tested whether native-Spanish speakers were sensitive to DOM with animates and inanimates in a self-paced reading task.
+The experiment sought to answer the two following research questions:
+
+1.  **Grammaticality:** are readers sensitive to the grammaticality of DOM?
+2.  **Animacy Asymmetry:** do animate and inanimate nouns differ in the size of their Grammaticality Effect?
+
+With respect to the first research question, the reading time results suggest that participants had, on average, longer reading times across the ungrammatical conditions than in the grammatical conditions.
+These results are consistent with the existence of a Grammaticality Effect across both animates and inanimates in this participant group, which consisted of native speakers, both monolingual and bilingual.
+These results confirm the findings in @jegerskiProcessingCaseNearnative2015 and @jegerskiProcessingCaseIntermediate2021, who found that monolingual speakers were sensitive to DOM with animates, but somewhat contradict the findings in @jegerskiProcessingObjectMarker2018.
+Crucially, this latter study found that later-bilinguals were only sensitive to DOM with inanimates, but not with animates.
+
+Turning to the second research question, the results suggest that the Grammaticality Effect was more pronounced with inanimates than with animates, i.e., marked inanimates had longer reading times than unmarked animates (ungrammatical conditions), while unmarked inanimates had shorter reading times than marked animates (grammatical conditions).
+These results confirm our hypothesis and the overall findings from the literature on sentence production, where it has been found that speakers do not tend to overextend DOM to inanimates, but that DOM might be dropped from animates.
+These results, however, are perhaps surprising from the point of view of the acceptability judgment results reported by @bautista-maldonadoExperimentalInvestigationDifferential2019, who found that native speakers of Mexican Spanish rated unmarked animates as less acceptable than marked inanimates.
+These results could lead one to hypothesize that, in sentence processing, the Animacy Asymmetry would present itself in the opposite direction of what was found in the present study, i.e., that the Grammaticality Effect would be larger with animates than with inanimates.
+
+There are several potential explanations for this contrast.
+First, as discussed above and pointed out by @wallDifferentialMarkingInanimate2025, @bautista-maldonadoExperimentalInvestigationDifferential2019 used different verbs for animate and inanimate objects, which poses a challenge for a comparison between these two conditions. Crucially, @wallDifferentialMarkingInanimate2025 has found that the choice of verb has an effect on the rates of DOM with inanimate objects, which is a crucial factor that neither @bautista-maldonadoExperimentalInvestigationDifferential2019 nor the present study take into account.
+Second, it is also very likely that rates of DOM vary across different varieties of Spanish, as reported by @wallDifferentialMarkingInanimate2025, and the present study included speakers from several different countries, whereas @bautista-maldonadoExperimentalInvestigationDifferential2019 only looked at Mexican Spanish.
+Finally, it is also likely that acceptability and processing data follow different patterns, and that the results from acceptability judgments do not necessarily translate into similar results in sentence processing.
+For instance, @jegerskiProcessingObjectMarker2018 reported that the late-bilingual participants gave unmarked animates an average rating of 2.2 on a 4-point Likert scale.
+Strikingly, the same group of participants did not show any reliable sensitivity to DOM with animates in the self-paced reading task.
+
+## Noisy-channel models of sentence comprehension
+
+Looking beyond, the results of self-paced reading task, particularly with respect to the observed Animacy Asymmetry, can be understood within noisy-channel models of sentence comprehension [@levyNoisyChannelModelHuman2008]. **add cits**
+These models challenge the classic assumption in sentence processing that the input to the parser is an error-free sequence of words, which is problematic due to the overwhelming presence of noise both in terms of perception and production errors. **add cits**
+In a comprehension task, @gibsonRationalIntegrationNoisy2013 investigated the effect of different types of syntactic manipulations on participants' interpretation of sentences.
+The researchers found evidence for the noisy-channel model: participants were more likely to infer the plausible alternative to the input they received if it involved fewer errors and, crucially, they were more likely to infer the plausible alternative if it involved a deletion as opposed to an insertion.
+The authors reason that this should follow from the Bayesian size principle: the deletion of a word has greater likelihood than the insertion of a word, under the assumption that insertions and deletions occur equally often.
+
+The results from the present study provide evidence for noisy-channel models of sentence comprehension.
+In particular, we found that, when considering the ungrammatical conditions, participants read marked inanimates more slowly than unmarked animates.
+Considering that a marked inanimate involves an insertion of the case marker *a*, while an unmarked animate involves a deletion of *a*, the noisy-channel models predict that participants should be more likely to infer the correct form of the sentence in the case of unmarked inanimates, since those involve a deletion.
+On the other hand, the fact that marked inanimates involve an insertion suggests that participants might have more difficulty in inferring the correct form of the sentence, since an insertion is less likely, which could lead to an increase in average reading times.
+
+# Conclusion
+
+In this study, we investigated how sensitive native-Spanish speakers were to DOM on sentences with animate and inanimate direct objects.
+We found that, overall, participants took longer to read ungrammatical sentences than grammatical sentences.
+However, we found an Animacy Asymmetry in the size of the Grammaticality Effect: crucially, marked inanimates had longer reading times than unmarked animates, while marked animates had longer reading times than unmarked inanimates.
+We proposed that these findings support noisy-channel models of sentence comprehension, whereby comprehenders are more likely to infer the plausible alternative in cases of deletion than insertion.
+
+A significant limitation of the present study, however, is that it did not control for monolingual or bilingual speakers, nor for country of residence.
+For instance, 6 participants reported living in the US, while the remaining 32 participants reported living in Spanish-speaking countries.
+Therefore, a future direction would be to exclude these 6 participants from the dataset and re-run the statistical analysis, including only those who live in Spanish-speaking countries.
+A future study could also be limited to monolingual speakers.
+
+# Acknowledgments {.appendix}
+
+Many thanks to Brian Dillon, Carla Spellerberg, and Anbu Vajuravel for the incredibly helpful assistance and comments on this project. Thanks to Dayana Alcarraz Calderon and Mariana Calderón Corona for the help with the Spanish stimuli and text, and to Ha Eun Shim and Yanran Mou for their Prolific expertise.
+
+# References {.appendix}
+
+::: {#refs}
 :::
